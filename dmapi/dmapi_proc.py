@@ -119,3 +119,128 @@ def to_happycall_static_data(r_data):
         return t_list.to_dict('records'), sum_list.to_dict()
     except Exception as e:
         raise e
+
+# 1. rcheck 매핑 함수 정의
+def msqr_mem_status(val):
+    val = str(val).strip()
+    if val == '0':
+        return '미등록'
+    elif val == '1':
+        return '신규'
+    elif val in ('2', 'N'):
+        return '중복'
+    elif val == '3':
+        return '불가'
+    elif val == '7':
+        return '중복(신규)'
+    else:
+        return '미등록'
+
+def to_msqr_mem_static_data(r_data):
+    try:
+        data = json.loads(r_data)
+        r_list = data.get("qrmem_list", [])
+
+        r_df = pd.DataFrame(r_list)
+
+        # rcheck 값을 한글 상태로 매핑
+        r_df['status'] = r_df['rcheck'].apply(msqr_mem_status)
+        # print(r_df)
+
+        # 2. 피벗 테이블 생성 ('중복' 등으로 합쳐진 항목 자동 합산)
+        pivot_r_df = r_df.pivot_table(
+            index='RDATE_',
+            columns='status',
+            values='CNT_',
+            aggfunc='sum',
+            fill_value=0
+        )
+
+        # print(pivot_r_df)
+
+        # 3. 목표 컬럼 순서 정렬 및 없는 컬럼(예: '불가') 기본값 0 채우기
+        col_order = ['미등록', '신규', '중복(신규)', '중복', '불가']
+        for col in col_order:
+            if col not in pivot_r_df.columns:
+                pivot_r_df[col] = 0
+        pivot_r_df = pivot_r_df[col_order]
+        # print(pivot_r_df)
+
+        # 4. 날짜별 가로 '합계' 계산
+        pivot_r_df['합계'] = pivot_r_df[col_order].sum(axis=1)
+        # print(pivot_r_df)
+
+        # 1. 합계를 계산할 숫자 컬럼 목록
+        num_cols = ['미등록', '신규', '중복(신규)', '중복', '불가', '합계']
+
+        # 2. 각 컬럼별 총합 계산
+        total_series = pivot_r_df[num_cols].sum()
+        # print(total_series)
+        # print('==================')
+
+        # 5. '미등록/합계 (%)' 비율 계산 (반올림 정수 표기)
+        ratio = (pivot_r_df['미등록'] / pivot_r_df['합계'] * 100).fillna(0).round(0).astype(int)
+        pivot_r_df['미등록/합계'] = ratio.astype(str) + '%'
+        # print(pivot_r_df)
+
+        # 3. 전체 합계 기준 '미등록/합계 (%)' 비율 계산
+        total_ratio = (
+            round((total_series['미등록'] / total_series['합계']) * 100)
+            if total_series['합계'] > 0
+            else 0
+        )
+        total_ratio_str = f"{int(total_ratio)}%"
+        # print(total_ratio_str)
+
+        # 4-1. 컬럼 순서대로 맞춘 리스트 형태
+        total_list = ['합계'] + total_series.tolist() + [total_ratio_str]
+        # print(total_list)
+
+        # 6. 인덱스 정리 (rdate 컬럼 복원)
+        result_r_df = pivot_r_df.reset_index().rename(columns={'RDATE_': 'rdate'})
+        result_r_df.columns.name = None
+        result_r_df = result_r_df.rename(
+            columns={'미등록': 'h0', '신규': 'h1', '중복(신규)': 'h7', '중복': 'h2', '불가': 'h3', '합계': 'htot', '미등록/합계': 'hrat'})
+        # print(result_r_df)
+
+        result_r_df['h0'] = result_r_df['h0'].astype('str')
+        result_r_df['h1'] = result_r_df['h1'].astype('str')
+        result_r_df['h7'] = result_r_df['h7'].astype('str')
+        result_r_df['h2'] = result_r_df['h2'].astype('str')
+        result_r_df['h3'] = result_r_df['h3'].astype('str')
+        result_r_df['htot'] = result_r_df['htot'].astype('str')
+
+        result_r_list = result_r_df.to_dict('records')
+        #print(result_r_list)
+
+        # 4-2. Key-Value 형태가 필요한 경우 (딕셔너리)
+        total_dict = {
+            'rdate': '합계',
+            **total_series.to_dict(),
+            '미등록/합계 (%)': total_ratio_str,
+        }
+
+        # 1. 변경할 컬럼명 매핑 (기존 이름: 변경할 이름)
+        rename_map = {
+            '미등록': 'h0',
+            '신규': 'h1',
+            '중복(신규)': 'h7',
+            '중복': 'h2',
+            '불가': 'h3',
+            '합계': 'htot',
+            '미등록/합계 (%)': 'hrat'
+        }
+
+        # 1. DataFrame 생성 및 컬럼명 변경
+        df_total = pd.DataFrame([total_dict]).rename(columns=rename_map)
+        # 2. 문자형(str)으로 변환
+        # 전체 값을 문자열로 통일할 경우 (가장 간결)
+        df_total = df_total.astype(str)
+
+        # 3. 딕셔너리로 다시 추출
+        n_total_list = [df_total.to_dict(orient='records')[0]]
+        #print(n_total_list)
+
+        return result_r_list, n_total_list
+    except Exception as e:
+        raise e
