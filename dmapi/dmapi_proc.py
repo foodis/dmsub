@@ -6,12 +6,14 @@ from io import BytesIO
 import pandas as pd
 import base64
 import json
+import msoffcrypto
 
 def to_excel(r_data):
     try:
         data = json.loads(r_data)
         data_list = data.get("data", [])
         column_mapping = data.get("columns", {})
+        password = data.get("pwd")
 
         df = pd.DataFrame(data_list)
         if column_mapping:
@@ -24,7 +26,18 @@ def to_excel(r_data):
             df.to_excel(writer, index=False)
 
         output.seek(0)
-        excel_base64 = base64.b64encode(output.read()).decode("utf-8")
+
+        # 비밀번호가 있을 경우 암호화 처리
+        if password:
+            encrypted_output = BytesIO()
+            office_file = msoffcrypto.OfficeFile(output)
+            office_file.encrypt(str(password), encrypted_output)
+            encrypted_output.seek(0)
+            file_bytes = encrypted_output.read()
+        else:
+            file_bytes = output.read()
+
+        excel_base64 = base64.b64encode(file_bytes).decode("utf-8")
         return excel_base64
     except Exception as e:
         print(e)
