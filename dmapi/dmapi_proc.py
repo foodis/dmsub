@@ -244,3 +244,21 @@ def to_msqr_mem_static_data(r_data):
         return result_r_list, n_total_list
     except Exception as e:
         raise e
+
+def to_msqr_rdate_static_data(r_data):
+    try:
+        data = json.loads(r_data)
+        r_list = data.get("qrmem_list", [])
+        r_df = pd.DataFrame(r_list)
+
+        # 1. cust_id 오름차순 정렬 후 united_cust_id 중복 제거(첫 번째 행 = cust_id 최소값 유지)
+        result_df = (
+            r_df.sort_values("cust_id", ascending=True)
+            .drop_duplicates(subset=["united_cust_id"], keep="first")
+            .reset_index(drop=True)
+        )
+        # 2. 리스트(dict의 list)로 변환
+        result_r_list = result_df.to_dict(orient="records")
+        return result_r_list
+    except Exception as e:
+        raise e
